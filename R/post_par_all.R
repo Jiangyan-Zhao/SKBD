@@ -91,7 +91,8 @@ post_par_all = function(
       ref_gap = ref_gap
     )
     
-    weight = ker_vals[obs_idx] / sum(ker_vals[obs_idx])
+    # weight = ker_vals[obs_idx] / sum(ker_vals[obs_idx])
+    weight = n_treated[d] * ker_vals[obs_idx] / sum(ker_vals[obs_idx] * n_treated[obs_idx])
     
     post_alpha[d] = pri_alpha + sum(weight * n_dlt[obs_idx])
     post_beta[d] = pri_beta + sum(weight * (n_treated[obs_idx] - n_dlt[obs_idx]))

@@ -235,10 +235,8 @@ get_OC_SKBD <- function(
         dose_Paths[trial, path_index] = d
       }
       
-      # weight = ker_vals[d, ] / sum(ker_vals[d, ])
-      # post_alpha[d] = pri_alpha[d] + sum(weight * y)
-      # post_beta[d] = pri_beta[d] + sum(weight * (n - y))
-      weight = ker_vals[d, n>0] / sum(ker_vals[d, n>0])
+      # weight = ker_vals[d, n>0] / sum(ker_vals[d, n>0])
+      weight = n[d] * ker_vals[d, n>0] / sum(ker_vals[d, n>0] * n[n>0])
       post_alpha[d] = pri_alpha[d] + sum(weight * y[n>0])
       post_beta[d] = pri_beta[d] + sum(weight * (n[n>0] - y[n>0]))
       
