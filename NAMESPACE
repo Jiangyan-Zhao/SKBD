@@ -7,11 +7,13 @@ export(get_OC_TITE_SKBD)
 export(get_boundary_SKBD)
 export(run_SKBD_shiny)
 importFrom(shiny,runApp)
-importFrom(stats,median)
-importFrom(stats,pbeta)
-importFrom(stats,rbeta)
-importFrom(stats,rbinom)
-importFrom(stats,rexp)
-importFrom(stats,runif)
-importFrom(stats,sd)
+importFrom(stats,
+  median,
+  pbeta,
+  rbeta,
+  rbinom,
+  rexp,
+  runif,
+  sd
+)
 importFrom(utils,tail)
