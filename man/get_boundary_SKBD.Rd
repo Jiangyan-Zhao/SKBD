@@ -59,7 +59,8 @@ If \code{FALSE}, use only current-dose data (identity kernel; no borrowing).}
 
 \item{margin_right}{Right margin of the target key (upper bound is \code{target_prob + margin_right}).}
 
-\item{cutoff_elimin}{Overdose elimination cutoff; eliminate if \eqn{\Pr(p_d > \phi \mid \text{data}) >} this value.}
+\item{cutoff_elimin}{Overdose elimination cutoff; eliminate if
+\eqn{\Pr(p_d > \phi \mid \text{data})} exceeds this value.}
 
 \item{extra_safe}{Logical; if \code{TRUE} and \code{d==1}, return an additional conservative stopping boundary
 (similar to the BOIN extra-safe rule).}
@@ -80,30 +81,56 @@ A list with components:
 \item \code{boundary_tab}: a 4-row boundary table (cohort-aligned columns) containing escalation,
 de-escalation, and elimination boundaries.
 \item \code{full_boundary_tab}: the full 4-row boundary table (possibly truncated/hiding past columns).
-\item \code{decision_table}: the underlying decision table with entries \code{"E"}, \code{"S"}, \code{"D"}, \code{"DU"}.
-\item \code{weight}: the normalized kernel weights used for borrowing at dose \code{d}.
-\item \code{meta}: a list recording \code{table_type}, \code{show_past}, \code{start_from}, and the starting column used.
+\item \code{decision_table}: the underlying decision table with entries
+\code{"E"}, \code{"S"}, \code{"D"}, and \code{"DU"}.
+\item \code{weight}: the ESS-calibrated kernel weights at the currently observed interim state.
+Because the weights depend on the current-dose sample size, individual columns of the
+boundary table generally use different weight vectors.
+\item \code{meta}: a list recording \code{table_type}, \code{show_past},
+\code{start_from}, and the starting column used.
 }
-If \code{extra_safe=TRUE} and \code{d==1}, additional elements \code{cutoff} and \code{stop_boundary} are returned.
+If \code{extra_safe=TRUE} and \code{d==1}, additional elements
+\code{cutoff} and \code{stop_boundary} are returned.
 }
 \description{
 Generate the pre-tabulated dose escalation/de-escalation
 (and overdose elimination) decision tables for the Shared Keyboard Design (SKBD)
 at a \strong{current dose} \code{d}, given the accumulated data across all doses.
 The output is a keyboard-like boundary table (similar to the original Keyboard design),
-but the decisions are based on \emph{borrowed information} through a kernel-weighted
-Beta posterior at the current dose.
+but the decisions are based on \emph{borrowed information} through an ESS-calibrated
+kernel-weighted Beta posterior at the current dose.
 }
 \details{
-The SKBD uses a kernel function to borrow information across dose levels. At the
-current dose \code{d}, define kernel weights \eqn{w_s(d)} for each dose \eqn{s}.
-Let \eqn{y_s} and \eqn{n_s} be the observed number of DLTs and the number treated
-at dose \eqn{s}. The borrowed (effective) Beta posterior parameters are
+The SKBD uses a kernel function to borrow information across dose levels.
+Let
+\deqn{S=\{s:n_s>0\}}
+denote the set of dose levels with accrued data. For a current target dose
+\eqn{d_j}, the ESS-calibrated kernel weights are
 \deqn{
-\alpha_{\text{post}} = \alpha_0 + \sum_s w_s(d)\,y_s, \qquad
-\beta_{\text{post}}  = \beta_0  + \sum_s w_s(d)\,(n_s-y_s),
+w_{js}
+=
+\frac{k(d_j,d_s)n_j}
+{\sum_{u\in S}k(d_j,d_u)n_u},
+\qquad s\in S.
 }
-where \eqn{(\alpha_0,\beta_0)=(1,1)} by default (non-informative prior).
+These weights satisfy
+\deqn{
+\sum_{s\in S}w_{js}n_s=n_j,
+}
+so the total data contribution to the pseudo-posterior is anchored to
+the number of patients treated at the current dose.
+
+The corresponding Beta pseudo-posterior parameters are
+\deqn{
+\alpha_{\text{post}}
+=
+\alpha_0+\sum_{s\in S}w_{js}y_s,
+\qquad
+\beta_{\text{post}}
+=
+\beta_0+\sum_{s\in S}w_{js}(n_s-y_s),
+}
+where \eqn{(\alpha_0,\beta_0)=(1,1)} by default.
 
 Given \eqn{(\alpha_{\text{post}},\beta_{\text{post}})}, the strongest keyboard
 interval ("strongest key") is the interval with the largest posterior probability
@@ -124,14 +151,17 @@ eliminated and labeled as \code{"DU"} in the decision table.
 This function supports two ways to construct a keyboard-like table:
 \itemize{
 \item \code{table_type = "baseline"}: ignore the current dose's existing history
-(\code{n[d]}, \code{y[d]}) when tabulating; only other doses contribute as fixed
-borrowed information. This is useful for creating a "baseline" conditional
-table given other-dose information.
+(\code{n[d]}, \code{y[d]}) when tabulating; only other-dose observations
+are held fixed, while hypothetical current-dose outcomes are enumerated
+over the table.
 \item \code{table_type = "continue"}: condition on the current dose's existing
 history (\code{n[d]}, \code{y[d]}) and tabulate decisions \emph{from now on}.
-Only \eqn{n \ge n[d]} columns are relevant, and (optionally) past columns can be
-hidden via \code{show_past = FALSE}.
+Only \eqn{n \ge n[d]} columns are relevant, and past columns can optionally
+be hidden via \code{show_past = FALSE}.
 }
+
+Because the ESS-calibrated weights depend on the hypothetical current-dose
+sample size, the weights are recomputed separately for each table column.
 }
 \examples{
 ## Example data across 5 doses:
@@ -142,24 +172,30 @@ target_prob <- 0.3
 
 ## 1) Baseline conditional table:
 ##    Ignore (n[d], y[d]) at the current dose when tabulating
-out_baseline <- get_boundary_SKBD(target_prob = target_prob,
-                                 d = d, y = y, n = n,
-                                 table_type = "baseline")
+out_baseline <- get_boundary_SKBD(
+  target_prob = target_prob,
+  d = d, y = y, n = n,
+  table_type = "baseline"
+)
 out_baseline$full_boundary_tab
 
 ## 2) Continue table:
 ##    Condition on (n[d], y[d]) and tabulate decisions from now on
-out_continue <- get_boundary_SKBD(target_prob = target_prob,
-                                 d = d, y = y, n = n,
-                                 table_type = "continue")
+out_continue <- get_boundary_SKBD(
+  target_prob = target_prob,
+  d = d, y = y, n = n,
+  table_type = "continue"
+)
 out_continue$full_boundary_tab
 
 ## 3) Continue table (display only future columns):
-out_future <- get_boundary_SKBD(target_prob = target_prob,
-                               d = d, y = y, n = n,
-                               table_type = "continue",
-                               show_past = FALSE,
-                               start_from = "next")
+out_future <- get_boundary_SKBD(
+  target_prob = target_prob,
+  d = d, y = y, n = n,
+  table_type = "continue",
+  show_past = FALSE,
+  start_from = "next"
+)
 out_future$full_boundary_tab
 
 }

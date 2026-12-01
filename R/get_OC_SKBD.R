@@ -245,6 +245,7 @@ get_OC_SKBD <- function(
       
       # whether the trial is overdose
       overdose_prob = 1 - pbeta(target_prob, post_alpha[d], post_beta[d]) # P(pi_d > target_prob | data)
+      # overdose_prob = 1 - pbeta(target_prob, pri_alpha[d] + y[d], pri_beta[d] + n[d] - y[d])
       if(extra_safe){
         is_overdose = overdose_prob > cutoff_elimin - offset
       }else{
@@ -356,11 +357,11 @@ get_OC_SKBD <- function(
   
   ## 2. safty
   # 2.1 percentage of patients treated above the MTD (above_MTD)
-  above_MTD = sum(n_patient_each_dose[tox_prob > (target_prob + margin_right)] / n_patient_mean * 100)
+  above_MTD = sum(n_patient_each_dose[tox_prob > target_prob] / n_patient_mean * 100)
   
   # 2.2 risk of overdosing (ROD)
-  ROD60 = mean(rowSums(N[, tox_prob > (target_prob + margin_right), drop = FALSE]) > 0.6 * rowSums(N)) * 100
-  ROD80 = mean(rowSums(N[, tox_prob > (target_prob + margin_right), drop = FALSE]) > 0.8 * rowSums(N)) * 100
+  ROD60 = mean(rowSums(N[, tox_prob > target_prob, drop = FALSE]) > 0.6 * rowSums(N)) * 100
+  ROD80 = mean(rowSums(N[, tox_prob > target_prob, drop = FALSE]) > 0.8 * rowSums(N)) * 100
   
   # 2.3 the number of DLT
   n_DLT = mean(rowSums(Y))
