@@ -23,7 +23,9 @@ get_OC_SKBD(
   shared = TRUE,
   light_return = TRUE,
   n_trial = 1000,
-  seed = 6
+  seed = 6,
+  pri_alpha = 1,
+  pri_beta = 1
 )
 }
 \arguments{
@@ -80,6 +82,12 @@ dose/DLT paths to reduce memory usage. If \code{FALSE}, returns
 \item{n_trial}{Integer; number of simulated trials.}
 
 \item{seed}{Integer; random seed for reproducibility.}
+
+\item{pri_alpha, pri_beta}{Shape parameters of the Beta prior used for dose
+assignment and overdose control during the trial. Each can be a positive finite
+numeric scalar, repeated at every dose, or a numeric vector of positive finite
+values of length \code{n_dose} in dose order. Both default to 1, giving a uniform
+Beta(1, 1) prior at each dose.}
 }
 \value{
 A list with components:
@@ -124,9 +132,8 @@ higher doses.
 At the end of the trial, the MTD is selected from the admissible doses by applying
 isotonic regression, if needed, to the posterior mean toxicity estimates and
 choosing the dose whose adjusted estimate is closest to \code{target_prob}.
-When \code{shared = TRUE}, the final toxicity estimates are obtained from
-a weak-prior Beta posterior with symmetric kernel borrowing;
-when \code{shared = FALSE}, they reduce to within-dose weak-prior Beta estimates.
+Final toxicity estimates use a Beta(0.01, 0.01) prior with symmetric kernel borrowing
+when \code{shared = TRUE} and within-dose updating when \code{shared = FALSE}.
 }
 \examples{
 res <- get_OC_SKBD(

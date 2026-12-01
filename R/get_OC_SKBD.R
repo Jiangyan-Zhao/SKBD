@@ -42,6 +42,11 @@
 #'   \code{dose_Paths} and \code{DLT_Paths}.
 #' @param n_trial Integer; number of simulated trials.
 #' @param seed Integer; random seed for reproducibility.
+#' @param pri_alpha,pri_beta Shape parameters of the Beta prior used for dose
+#'   assignment and overdose control during the trial. Each can be a positive finite
+#'   numeric scalar, repeated at every dose, or a numeric vector of positive finite
+#'   values of length \code{n_dose} in dose order. Both default to 1, giving a uniform
+#'   Beta(1, 1) prior at each dose.
 #'
 #' @details
 #' In each simulated trial, cohorts are treated sequentially. After each cohort,
@@ -59,9 +64,8 @@
 #' At the end of the trial, the MTD is selected from the admissible doses by applying 
 #' isotonic regression, if needed, to the posterior mean toxicity estimates and 
 #' choosing the dose whose adjusted estimate is closest to \code{target_prob}.
-#' When \code{shared = TRUE}, the final toxicity estimates are obtained from 
-#' a weak-prior Beta posterior with symmetric kernel borrowing; 
-#' when \code{shared = FALSE}, they reduce to within-dose weak-prior Beta estimates.
+#' Final toxicity estimates use a Beta(0.01, 0.01) prior with symmetric kernel borrowing
+#' when \code{shared = TRUE} and within-dose updating when \code{shared = FALSE}.
 #'
 #' @return A list with components:
 #' \itemize{
@@ -113,7 +117,8 @@ get_OC_SKBD <- function(
     k_left = 0.2, k_right = 0.8, ref_gap = NULL,
     shared = TRUE, # incorporate the keybooard design as a special case
     light_return = TRUE,
-    n_trial = 1000, seed = 6
+    n_trial = 1000, seed = 6,
+    pri_alpha = 1, pri_beta = 1
     ) {
   set.seed(seed)
   
@@ -164,6 +169,21 @@ get_OC_SKBD <- function(
   }
   
   n_dose = length(tox_prob)                                   # number of dose
+
+  expand_prior = function(prior, name) {
+    if (!is.numeric(prior) || !is.null(dim(prior)) ||
+        !(length(prior) %in% c(1L, n_dose)) ||
+        any(!is.finite(prior) | prior <= 0)) {
+      stop(
+        sprintf("`%s` must contain positive finite numbers and have length 1 or n_dose.", name),
+        call. = FALSE
+      )
+    }
+    rep_len(prior, n_dose)
+  }
+  pri_alpha = expand_prior(pri_alpha, "pri_alpha")
+  pri_beta = expand_prior(pri_beta, "pri_beta")
+
   n_patient = n_cohort * cohort_size                          # number of patients
   Y = N = matrix(NA, nrow = n_trial, ncol = n_dose)           # Y: number of DLT response at each dose; N: number of patients at each dose
   if (!light_return) {
@@ -174,12 +194,6 @@ get_OC_SKBD <- function(
   is_monotonic_trial = rep(NA, n_trial)
   
   
-  ## proir setting: non-informative
-  # r0 = 3
-  # pri_alpha = rep((r0-2)*target_prob + 1, n_dose)
-  # pri_beta = r0 - pri_alpha
-  pri_alpha = pri_beta = rep(1, n_dose)
-
   ## get keys
   keys = get_Key(target_prob, margin_left, margin_right)
   target_key = which.min(abs(keys - (target_prob - margin_left)))
