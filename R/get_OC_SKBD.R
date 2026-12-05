@@ -84,6 +84,13 @@
 #' \item \code{Y}, \code{N}: \code{n_trial x n_dose} matrices of DLT counts and treated counts.
 #' \item \code{dose_Paths}, \code{DLT_Paths}: only returned when \code{light_return=FALSE};
 #'   \code{n_trial x (n_cohort*cohort_size)} matrices recording individual-level assignments and outcomes.
+#' \item \code{earlystop_percent}: percentage of trials terminated before
+#'   reaching the planned maximum sample size.
+#' \item \code{MTD_elimination_percent}: percentage of trials in which the
+#'   true MTD is eliminated; \code{NA} if no true MTD exists.
+#' \item \code{above_MTD_elimination_percent}: average elimination percentage
+#'   across doses above the true MTD; \code{NA} if no true MTD exists or the
+#'   true MTD is the highest dose.
 #' }
 #'
 #' @references
@@ -192,6 +199,7 @@ get_OC_SKBD <- function(
   } 
   dose_select = rep(NA, n_trial)                              # MTD selection                           
   is_monotonic_trial = rep(NA, n_trial)
+  eliminated = matrix(FALSE, nrow = n_trial, ncol = n_dose)
   
   
   ## get keys
@@ -299,6 +307,7 @@ get_OC_SKBD <- function(
     ## record data
     Y[trial, ] = y
     N[trial, ] = n
+    eliminated[trial, ] = is_eliminated
     
     ## Maximum Tolerated Dose (MTD) Selection
     admissible_set = (n > 0) & (!is_eliminated) # adimissble set
@@ -388,14 +397,36 @@ get_OC_SKBD <- function(
     monotonic_percent = NA_real_
   }
   
+  ## 4. early termination and dose elimination
+  # 4.1 early termination rate (ETR)
+  earlystop_percent = mean(rowSums(N) < n_patient) * 100
+  
+  # 4.2 MTD elimination rate (MER)
+  if (is_all_ovedose) {
+    MTD_elimination_percent = NA_real_
+  } else {
+    MTD_elimination_percent = mean(eliminated[, target_dose]) * 100
+  }
+  
+  # 4.3 average elimination rate of doses above the MTD (AER)
+  if (is_all_ovedose || target_dose == n_dose) {
+    above_MTD_elimination_percent = NA_real_
+  } else {
+    above_MTD_elimination_percent =
+      mean(eliminated[, (target_dose + 1):n_dose, drop = FALSE]) * 100
+  }
+  
   #------------------------ end performance metrics -----------------------#
   
   
-  out = list(PCS = PCS, PCA = PCA, 
+  out = list(PCS = PCS, PCA = PCA,
              above_MTD = above_MTD, ROD60 = ROD60, ROD80 = ROD80,
-             dose_select = dose_select, select_percent = select_percent, 
+             dose_select = dose_select, select_percent = select_percent,
              n_patient_mean = n_patient_mean, n_DLT = n_DLT,
              monotonic_percent = monotonic_percent,
+             earlystop_percent = earlystop_percent,
+             MTD_elimination_percent = MTD_elimination_percent,
+             above_MTD_elimination_percent = above_MTD_elimination_percent,
              Y = Y, N = N)
   if (!light_return) {
     out$dose_Paths <- dose_Paths

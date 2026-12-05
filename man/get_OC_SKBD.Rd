@@ -107,6 +107,13 @@ before isotonic regression.
 \item \code{Y}, \code{N}: \code{n_trial x n_dose} matrices of DLT counts and treated counts.
 \item \code{dose_Paths}, \code{DLT_Paths}: only returned when \code{light_return=FALSE};
 \code{n_trial x (n_cohort*cohort_size)} matrices recording individual-level assignments and outcomes.
+\item \code{earlystop_percent}: percentage of trials terminated before
+reaching the planned maximum sample size.
+\item \code{MTD_elimination_percent}: percentage of trials in which the
+true MTD is eliminated; \code{NA} if no true MTD exists.
+\item \code{above_MTD_elimination_percent}: average elimination percentage
+across doses above the true MTD; \code{NA} if no true MTD exists or the
+true MTD is the highest dose.
 }
 }
 \description{

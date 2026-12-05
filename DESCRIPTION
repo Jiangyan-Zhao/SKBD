@@ -23,4 +23,4 @@ Depends: R (>= 3.5.0)
 Imports: shiny
 Suggests: DT, testthat (>= 3.0.0)
 Config/testthat/edition: 3
-Config/roxygen2/version: 8.1.1
+Config/roxygen2/version: 8.1.2
