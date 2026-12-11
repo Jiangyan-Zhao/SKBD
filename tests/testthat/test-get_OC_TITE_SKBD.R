@@ -54,3 +54,112 @@ test_that("get_OC_TITE_SKBD validates prior_p length", {
     "prior_p"
   )
 })
+
+test_that("TITE-SKBD supports scalar and dose-specific priors", {
+  args <- list(
+    target_prob = 0.3,
+    tox_prob = c(0.1, 0.2, 0.3, 0.4, 0.5),
+    n_cohort = 10,
+    cohort_size = 3,
+    n_trial = 20,
+    seed = 6
+  )
+  
+  out1 <- do.call(get_OC_TITE_SKBD, args)
+  
+  out2 <- do.call(
+    get_OC_TITE_SKBD,
+    c(args, list(pri_alpha = 1, pri_beta = 1))
+  )
+  
+  out3 <- do.call(
+    get_OC_TITE_SKBD,
+    c(args, list(pri_alpha = rep(1, 5), pri_beta = rep(1, 5)))
+  )
+  
+  expect_equal(out1, out2)
+  expect_equal(out1, out3)
+  
+  expect_error(
+    do.call(get_OC_TITE_SKBD, c(args, list(pri_alpha = c(1, 2)))),
+    "pri_alpha"
+  )
+})
+
+test_that("TITE-SKBD returns consistent operating characteristics", {
+  out <- get_OC_TITE_SKBD(
+    target_prob = 0.3,
+    tox_prob = c(0.1, 0.2, 0.3, 0.4, 0.5),
+    n_cohort = 10,
+    cohort_size = 3,
+    n_trial = 20
+  )
+  
+  expect_equal(sum(out$select_percent), 100)
+  
+  expect_true(all(out$Y <= out$N))
+  expect_true(all(rowSums(out$N) <= 30))
+  
+  expect_equal(
+    out$earlystop_percent,
+    mean(rowSums(out$N) < 30) * 100
+  )
+  
+  expect_equal(
+    out$above_MTD,
+    sum(out$N[, 4:5]) / sum(out$N) * 100
+  )
+  
+  expect_equal(
+    out$ROD60,
+    mean(rowSums(out$N[, 4:5]) > 0.6 * rowSums(out$N)) * 100
+  )
+  
+  expect_true(out$ROD80 <= out$ROD60)
+  expect_true(out$duration_mean >= 3)
+  
+  expect_true(out$MTD_elimination_percent >= 0)
+  expect_true(out$MTD_elimination_percent <= 100)
+  
+  expect_true(out$above_MTD_elimination_percent >= 0)
+  expect_true(out$above_MTD_elimination_percent <= 100)
+})
+
+test_that("light_return does not affect simulation results", {
+  args <- list(
+    target_prob = 0.3,
+    tox_prob = c(0.1, 0.2, 0.3, 0.4, 0.5),
+    n_cohort = 10,
+    cohort_size = 3,
+    n_trial = 20,
+    seed = 6
+  )
+  
+  out1 <- do.call(
+    get_OC_TITE_SKBD,
+    c(args, list(light_return = TRUE))
+  )
+  
+  out2 <- do.call(
+    get_OC_TITE_SKBD,
+    c(args, list(light_return = FALSE))
+  )
+  
+  expect_equal(out1, out2[names(out1)])
+})
+
+test_that("final safety assessment excludes overly toxic doses", {
+  out <- get_OC_TITE_SKBD(
+    target_prob = 0.3,
+    tox_prob = c(0.5, 0.6, 0.7),
+    n_cohort = 1,
+    cohort_size = 3,
+    pri_alpha = 100,
+    pri_beta = 1,
+    n_trial = 5
+  )
+  
+  expect_true(all(out$dose_select == -1))
+  expect_equal(out$earlystop_percent, 0)
+  expect_true(out$duration_mean >= 3)
+})

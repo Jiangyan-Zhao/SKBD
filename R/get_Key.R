@@ -31,9 +31,21 @@ get_Key <- function(
   target_left = target_DLT - margin_left          # the left margin of target key
   target_right = target_DLT + margin_right        # the right margin of target key
   margin_length = margin_left + margin_right      # the length of target key
-  key_left = target_left - (floor(target_left / margin_length):1) * margin_length
-  key_right = target_right + (1:floor((1-target_right) / margin_length)) * margin_length
-  keys = unique(c(0, key_left, target_left, target_right, key_right, 1))
+  # construct additional keys on both sides of the target key
+  key_left = target_left -
+    rev(seq_len(floor(target_left / margin_length))) * margin_length
+  
+  key_right = target_right +
+    seq_len(floor((1 - target_right) / margin_length)) * margin_length
+  
+  # remove numerical duplicates near the boundaries
+  tol = 1e-12
+  key_left = key_left[key_left > tol]
+  key_right = key_right[key_right < 1 - tol]
+  
+  keys = sort(unique(c(
+    0, key_left, target_left, target_right, key_right, 1
+  )))
   return(keys)
 }
 

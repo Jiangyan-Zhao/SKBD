@@ -11,22 +11,27 @@
 #'
 #' At each interim decision time, pending patients contribute fractional information through
 #' weights \eqn{\omega_i \in [0,1]} proportional to follow-up time, i.e., \eqn{\omega_i=u_i/\tau}
-#' for the uniform hazard setting, with an optional piecewise extension controlled by
-#' \code{piecewise} and \code{prior_p}. The design borrows information across dose levels using
+#' under a uniform conditional time-to-DLT distribution, with an optional piecewise
+#' extension controlled by \code{piecewise} and \code{prior_p}. The design borrows information across dose levels using
 #' a kernel-weighted Beta pseudo-posterior when \code{shared = TRUE}; otherwise it reduces to
 #' a keyboard-style Beta-binomial update using only within-dose data.
 #'
 #' A safety suspension rule is enforced: dose escalation is not allowed until at least two
-#' patients at the current dose have completed the DLT assessment. Dose elimination is triggered
-#' when \eqn{Pr(\pi(d)>\phi \mid \mathcal D)} exceeds \code{cutoff_elimin} (or
-#' \code{cutoff_elimin - offset} when \code{extra_safe = TRUE}) and at least 3 patients at that
-#' dose have completed assessment.
+#' patients at the current dose have completed the DLT assessment. Dose elimination is based
+#' on a separate posterior constructed from the cross-sectional data, treating pending
+#' outcomes as non-DLTs for the purpose of elimination. A dose is eliminated when the
+#' posterior overdose probability exceeds \code{cutoff_elimin} (or
+#' \code{cutoff_elimin - offset} when \code{extra_safe = TRUE}) and at least three patients
+#' have been treated at that dose.
 #'
-#' The final MTD is selected from admissible doses (treated and not eliminated) as the dose whose
-#' (isotonic-adjusted, if needed) posterior mean toxicity is closest to \code{target_prob}.
+#' At the end of the trial, dose elimination is reassessed using complete DLT outcomes.
+#' Final toxicity estimates use a Beta(0.01, 0.01) prior with symmetric kernel borrowing
+#' from all observed doses when \code{shared = TRUE}, and within-dose updating otherwise.
+#' The final MTD is selected from admissible doses (treated and not eliminated) as the dose
+#' whose isotonic-adjusted posterior mean toxicity is closest to \code{target_prob}.
 #'
 #' @param target_prob Scalar in \eqn{(0,1)}. Target toxicity rate \eqn{\phi}.
-#' @param tox_prob Numeric vector in \eqn{[0,1]}. True DLT probabilities at each dose level.
+#' @param tox_prob Numeric vector in \eqn{(0,1)}. True DLT probabilities at each dose level.
 #' @param n_cohort Positive integer. Number of cohorts per simulated trial.
 #' @param cohort_size Positive integer. Number of patients per cohort.
 #' @param k_left,k_right Scalars in \eqn{[0,1]} controlling borrowing strength to the left and right
@@ -63,21 +68,35 @@
 #' If \code{FALSE}, return \code{dose_Paths} and \code{DLT_Paths}.
 #' @param n_trial Positive integer. Number of simulated trials.
 #' @param seed Integer. RNG seed for reproducibility.
+#' @param pri_alpha,pri_beta Shape parameters of the Beta prior used for dose
+#'   assignment and overdose control during the trial. Each can be a positive finite
+#'   numeric scalar, repeated at every dose, or a numeric vector of positive finite
+#'   values of length \code{n_dose} in dose order. Both default to 1, giving a uniform
+#'   Beta(1, 1) prior at each dose.
 #'
 #' @return A list containing operating characteristics and trial-level summaries:
 #' \describe{
 #'   \item{\code{PCS}}{Percentage of correct selection (%).}
 #'   \item{\code{PCA}}{Percentage of correct allocation (%).}
-#'   \item{\code{above_MTD}}{Percentage of patients treated above the MTD region (%).}
-#'   \item{\code{ROD60}, \code{ROD80}}{Risk of overdosing (%): proportion of trials where >60% (or >80%)
-#'     of patients were treated above the target key.}
-#'   \item{\code{dose_select}}{Selected MTD index for each trial; \code{-1} indicates no selection (early stop).}
+#'   \item{\code{above_MTD}}{Percentage of patients treated at doses with true DLT
+#'     probabilities above the target toxicity rate (%).}
+#'   \item{\code{ROD60}, \code{ROD80}}{Risk of overdosing (%): proportion of trials
+#'     where more than 60% (or 80%) of patients were treated at such doses.}
+#'   \item{\code{dose_select}}{Selected MTD index for each trial; \code{-1} indicates
+#'     that no dose is selected.}
 #'   \item{\code{select_percent}}{Selection percentage by dose (including \code{-1} for no selection).}
 #'   \item{\code{n_patient_mean}}{Average number of patients per trial.}
 #'   \item{\code{n_DLT}}{Average number of DLTs per trial.}
 #'   \item{\code{duration_mean}}{Average trial duration (in the same time unit as \code{tau}).}
 #'   \item{\code{monotonic_percent}}{Percentage of trials where estimated toxicity means are monotone
 #'     before isotonic adjustment.}
+#'   \item{\code{earlystop_percent}}{Percentage of trials terminated before
+#'     reaching the planned sample size.}
+#'   \item{\code{MTD_elimination_percent}}{Percentage of trials in which the
+#'     true MTD is eliminated by the end of the trial; \code{NA} if no true MTD exists.}
+#'   \item{\code{above_MTD_elimination_percent}}{Average elimination percentage
+#'     across doses above the true MTD by the end of the trial; \code{NA} if no true
+#'     MTD exists or the true MTD is the highest dose.}
 #'   \item{\code{Y}, \code{N}}{Matrices (\code{n_trial} by \code{n_dose}) of DLT counts and treated counts.}
 #'   \item{\code{dose_Paths}, \code{DLT_Paths}}{(Only if \code{light_return = FALSE}) Patient-level
 #'     dose assignment paths and DLT indicators for each trial.}
@@ -123,15 +142,17 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
                         dist_DLT = c("weibull", "loglogistic", "uniform"),
                         dist_enter = c("exp", "uniform"),
                         light_return = TRUE,
-                        n_trial = 1000, seed = 6) {
+                        n_trial = 1000, seed = 6,
+                        pri_alpha = 1, pri_beta = 1) {
   set.seed(seed)
   
   dist_DLT = match.arg(dist_DLT)
   dist_enter = match.arg(dist_enter)
   
   ## ---- argument checks ----
-  if (target_prob <= 0 || target_prob >= 1) {
-    stop("`target_prob` must be in (0, 1).")
+  if (!is.numeric(target_prob) || length(target_prob) != 1 ||
+      !is.finite(target_prob) || target_prob <= 0 || target_prob >= 1) {
+    stop("`target_prob` must be a single number in (0, 1).")
   }
   
   if (target_prob < 0.05) {
@@ -144,8 +165,46 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
             "this is uncommon in dose-finding designs.")
   }
   
-  if (offset >= 0.5) {
-    stop("`offset` must be smaller than 0.5.")
+  if (!is.numeric(tox_prob) || length(tox_prob) == 0 ||
+      any(!is.finite(tox_prob) | tox_prob <= 0 | tox_prob >= 1)) {
+    stop("`tox_prob` must contain numeric values in (0, 1).")
+  }
+  
+  if (!is.numeric(cutoff_elimin) || length(cutoff_elimin) != 1 ||
+      !is.finite(cutoff_elimin) ||
+      cutoff_elimin <= 0 || cutoff_elimin >= 1) {
+    stop("`cutoff_elimin` must be a single number in (0, 1).")
+  }
+  
+  if (!is.numeric(offset) || length(offset) != 1 ||
+      !is.finite(offset) || offset < 0 || offset >= 0.5) {
+    stop("`offset` must be a single number in [0, 0.5).")
+  }
+  
+  if (extra_safe && (cutoff_elimin - offset) <= 0) {
+    stop("When `extra_safe=TRUE`, require `cutoff_elimin - offset > 0`.")
+  }
+  
+  ## check: positive integer arguments
+  is_positive_integer = function(x) {
+    is.numeric(x) && length(x) == 1 &&
+      is.finite(x) && x > 0 && x %% 1 == 0
+  }
+  
+  if (!is_positive_integer(n_cohort)) {
+    stop("`n_cohort` must be a positive integer.")
+  }
+  
+  if (!is_positive_integer(cohort_size)) {
+    stop("`cohort_size` must be a positive integer.")
+  }
+  
+  if (!is_positive_integer(n_trial)) {
+    stop("`n_trial` must be a positive integer.")
+  }
+  
+  if (!is_positive_integer(n_earlystop)) {
+    stop("`n_earlystop` must be a positive integer.")
   }
   
   if (n_earlystop <= 6) {
@@ -163,8 +222,10 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
     stop("`accrual` (patient accrual rate) must be positive.")
   }
   
-  if (length(prior_p) != 3 || any(prior_p < 0)) {
-    stop("`prior_p` must be a non-negative vector of length 3.")
+  if (!is.numeric(prior_p) || length(prior_p) != 3 ||
+      any(!is.finite(prior_p) | prior_p < 0) ||
+      sum(prior_p) <= 0) {
+    stop("`prior_p` must be a non-negative numeric vector of length 3 with a positive sum.")
   }
   
   if (abs(sum(prior_p) - 1) > 1e-8) {
@@ -180,13 +241,33 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
     stop("`dist_enter` must be either 'uniform' or 'exp'.")
   }
   
-  margin_length = margin_left + margin_right      # the length of target key
+
+  ## check: dose_set is a strictly increasing numeric vector
+  if (!is.numeric(dose_set) || !is.null(dim(dose_set)) ||
+      length(dose_set) != length(tox_prob) ||
+      length(dose_set) < 2 ||
+      any(!is.finite(dose_set)) ||
+      any(diff(dose_set) <= 0)) {
+    stop("`dose_set` must be a strictly increasing finite numeric vector of length n_dose >= 2.")
+  }
+  
+  ## check: start_dose is a valid dose index
+  if (!is.numeric(start_dose) || length(start_dose) != 1 ||
+      !is.finite(start_dose) || start_dose %% 1 != 0 ||
+      start_dose < 1 || start_dose > length(tox_prob)) {
+    stop("`start_dose` must be a single integer in 1:n_dose.")
+  }
+  
+  ## get keys
+  keys = get_Key(target_prob, margin_left, margin_right)
+  target_key = which.min(abs(keys - (target_prob - margin_left)))
   
   #-------------------------- begin setting -------------------------------#
   n_dose = length(tox_prob)                                   # number of dose
   n_patient = n_cohort * cohort_size                          # number of patients
   
   Y = N = matrix(NA, nrow = n_trial, ncol = n_dose)           # Y: number of DLT response at each dose; N: number of patients at each dose
+  eliminated = matrix(FALSE, nrow = n_trial, ncol = n_dose)   # record dose elimination status for each simulated trial
   dose_select = rep(NA, n_trial)                              # MTD selection                           
   
   is_monotonic_trial = rep(NA, n_trial)
@@ -197,12 +278,25 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
     DLT_Paths = matrix(NA, nrow = n_trial, ncol = n_patient)  # record the DLT path of the dose assignment for all patients
   }
   
-  ## proir setting: non-informative
-  # r0 = 2
-  # pri_alpha = rep((r0-2)*target_prob + 1, n_dose)
-  # pri_beta = r0 - pri_alpha
-  pri_alpha = pri_beta = rep(1, n_dose)
-  post_alpha = post_beta = rep(1, n_dose)
+  ## prior specification
+  ## allow either a common prior or dose-specific priors
+  expand_prior = function(prior, name) {
+    if (!is.numeric(prior) || !is.null(dim(prior)) ||
+        !(length(prior) %in% c(1L, n_dose)) ||
+        any(!is.finite(prior) | prior <= 0)) {
+      stop(
+        sprintf(
+          "`%s` must contain positive finite numbers and have length 1 or n_dose.",
+          name
+        ),
+        call. = FALSE
+      )
+    }
+    rep_len(prior, n_dose)
+  }
+  
+  pri_alpha = expand_prior(pri_alpha, "pri_alpha")
+  pri_beta = expand_prior(pri_beta, "pri_beta")
   
   ## dose standardization
   dose_set_std = (dose_set - min(dose_set)) / (max(dose_set) - min(dose_set))
@@ -256,6 +350,12 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
     
     #-------------------------------- begin one trial --------------------------------------#
     for(cohort in 1:n_cohort) {
+      
+      # check the operational stopping rule before enrolling a new cohort
+      if (n[d] >= n_earlystop) {
+        break
+      }
+      
       current_cohort_index = ((cohort-1)*cohort_size+1) : (cohort*cohort_size)
       
       # generate data for the new patient
@@ -273,13 +373,6 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
         dose_Paths[current_cohort_index] = rep(d, cohort_size)
       }
       
-      
-      # check whether the trial should be early terminated
-      if (n[d] >= n_earlystop) {
-        # is_earlystop = TRUE
-        break
-      }
-      
       # record the times
       if(dist_enter == "exp"){
         time_enroll[current_cohort_index] = time_decision +
@@ -288,12 +381,15 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
         time_enroll[current_cohort_index] = time_decision + 
           cumsum(c(0, runif(n = cohort_size - 1, min = 0, max = 2 / accrual)))
       }
-      time_decision = max(time_enroll, na.rm = TRUE) # No decision required, just record
-      if(cohort == n_cohort){
-        duration[trial] = time_decision + tau
-      }
+      # record the enrollment and DLT times
+      time_decision = max(time_enroll, na.rm = TRUE)
+      time_DLT[current_cohort_index] = time_enroll[current_cohort_index] +
+        obs_cohort$time_DLT
       
-      time_DLT[current_cohort_index] = time_enroll[current_cohort_index] + obs_cohort$time_DLT
+      # no further dose assignment is required after the last cohort
+      if (cohort == n_cohort) {
+        break
+      }
       
       # suspension rule: Forpatient safety, we require that dose escalation is not allowed until 
       # at least two patients have completed the DLT assessment at the current dose level. 
@@ -310,16 +406,10 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
         time_follow_up = time_decision - time_enroll 
         
         # Determine whether the assessment has been completed.
-        delta = (time_DLT <=  time_decision) | (time_follow_up > tau)
+        delta = (time_DLT <= time_decision) | (time_follow_up >= tau)
         
-        # update the effective dataset
-        if (!light_return) {
-          n_dose_exist = max(dose_Paths[trial, ], na.rm = TRUE)
-        }else{
-          n_dose_exist = max(dose_Paths, na.rm = TRUE)
-        }
-        
-        for (d_j in 1:n_dose_exist) {
+        # update the effective dataset for all treated doses
+        for (d_j in which(n > 0)) {
           if (!light_return) {
             d_j_idx = which(dose_Paths[trial, ] == d_j)
             DLT_j = DLT_Paths[trial, d_j_idx]
@@ -358,34 +448,59 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
           n_tilde[d_j] = y_tilde[d_j] + m_tilde[d_j]
         }
         
-        # update the posterior parameter
-        for (d_j in 1:n_dose_exist) {
-          weight = ker_vals[d_j, ] / sum(ker_vals[d_j, n > 0])
-          # weight = ker_vals[d_j, ] / sum(ker_vals[d_j, ])
+        # update the posterior parameters for dose transition using effective data
+        obs_idx = which(n_tilde > 0)
+        
+        post_alpha = pri_alpha
+        post_beta = pri_beta
+        
+        for (d_j in obs_idx) {
+          weight = n_tilde[d_j] * ker_vals[d_j, obs_idx] /
+            sum(ker_vals[d_j, obs_idx] * n_tilde[obs_idx])
           
-          post_alpha[d_j] = pri_alpha[d_j] + sum(weight * y_tilde)
+          post_alpha[d_j] = pri_alpha[d_j] +
+            sum(weight * y_tilde[obs_idx])
           
-          # post_beta[d_j] = pri_beta[d_j] + sum(weight * m_tilde)
-          
-          m_1 = m; m_1[d_j] = m_tilde[d_j] # Only share ascertained data
-          post_beta[d_j] = pri_beta[d_j] + sum(weight * m_1)
-          
+          post_beta[d_j] = pri_beta[d_j] +
+            sum(weight * m_tilde[obs_idx])
         }
         
         # determine which dose level should be eliminated
-        for(d_j in 1:n_dose_exist){
-          overdose_prob = 1 - pbeta(target_prob, post_alpha[d_j], post_beta[d_j])
+        # use cross-sectional data, treating pending outcomes as non-DLTs
+        obs_idx_cs = which(n > 0)
+        
+        # examine all explored and non-eliminated doses with at least 3 patients
+        for (d_j in which(n >= 3 & !eliminate)) {
+          
+          # kernel weights calibrated to the actual sample size n[d_j]
+          weight = n[d_j] * ker_vals[d_j, obs_idx_cs] /
+            sum(ker_vals[d_j, obs_idx_cs] * n[obs_idx_cs])
+          
+          # construct a separate posterior for dose elimination
+          alpha_elim = pri_alpha[d_j] +
+            sum(weight * y_tilde[obs_idx_cs])
+          
+          beta_elim = pri_beta[d_j] +
+            sum(weight * (n[obs_idx_cs] - y_tilde[obs_idx_cs]))
+          
+          # posterior probability of excessive toxicity
+          overdose_prob = 1 - pbeta(target_prob, alpha_elim, beta_elim)
+          
           if(extra_safe){
             is_overdose = overdose_prob > cutoff_elimin - offset
-          } else {
+          }else{
             is_overdose = overdose_prob > cutoff_elimin
           }
-          if (n_ascertaining[d_j] >= 3 & is_overdose){ # stopping rule
+          
+          if (is_overdose) {
+            # permanently eliminate the current candidate dose and all higher doses
             eliminate[d_j:n_dose] = TRUE
+            
+            # terminate the trial if the lowest dose is eliminated
             if (d_j == 1) {
               is_earlystop = TRUE
             }
-            break # Break out of the for loop
+            break
           }
         }
         
@@ -398,28 +513,28 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
           break # Break out of the while loop
         }
         
-        #check whether the current dose is toxic based on observed data
-        target_key_prob = pbeta(target_prob + margin_right, post_alpha[d], post_beta[d]) - 
-          pbeta(target_prob - margin_left, post_alpha[d], post_beta[d])
+        ## strongest key based on the effective-data posterior
+        strong_key = get_strongKey(
+          post_alpha[d], post_beta[d],
+          keys, margin_left, margin_right
+        )
         
-        left_key_prob = pbeta(target_prob - margin_left, post_alpha[d], post_beta[d]) - 
-          pbeta(target_prob - margin_left - margin_length, post_alpha[d], post_beta[d])
-        
-        right_key_prob = pbeta(target_prob + margin_right + margin_length, post_alpha[d], post_beta[d]) - 
-          pbeta(target_prob + margin_right, post_alpha[d], post_beta[d])
-        
-        # make dose assignment decisions
-        is_escalation = (left_key_prob > target_key_prob) && (left_key_prob > right_key_prob) && (d < n_dose)
-        is_de_escalation = (right_key_prob > target_key_prob) && (right_key_prob > left_key_prob) && (d > 1)
-        if(is_escalation){
-          if(n_ascertaining[d] < 2){ # suspension rule
-            suspension = TRUE
-          }else{
-            if (!eliminate[d + 1]) {
-              d = d + 1
+        ## escalation and de-escalation rule
+        if (strong_key < target_key && d < n_dose) {
+          if (!eliminate[d + 1]) {
+            
+            # require at least two treated patients before considering escalation
+            if (n[d] >= 2) {
+              
+              # suspend accrual until at least two DLT outcomes are ascertained
+              if (n_ascertaining[d] < 2) {
+                suspension = TRUE
+              } else {
+                d = d + 1
+              }
             }
           }
-        }else if (is_de_escalation){
+        } else if (strong_key > target_key && d > 1) {
           d = d - 1
         }
       } # end while
@@ -429,31 +544,71 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
       }
     }
     #---------------------------- end one trial -------------------------------------------#
-
+    
+    ## trial duration including the final DLT assessment window
+    duration[trial] = max(time_enroll, na.rm = TRUE) + tau
+    
     ## record data
     Y[trial, ] = y
     N[trial, ] = n
     
+    ## final safety assessment using complete DLT outcomes
+    obs_idx_final = which(n > 0)
+    
+    for (d_j in which(n >= 3 & !eliminate)) {
+      
+      # kernel weights calibrated to the actual sample size
+      weight = n[d_j] * ker_vals[d_j, obs_idx_final] /
+        sum(ker_vals[d_j, obs_idx_final] * n[obs_idx_final])
+      
+      # construct the elimination posterior using complete data
+      alpha_elim = pri_alpha[d_j] +
+        sum(weight * y[obs_idx_final])
+      
+      beta_elim = pri_beta[d_j] +
+        sum(weight * (n[obs_idx_final] - y[obs_idx_final]))
+      
+      overdose_prob = 1 - pbeta(target_prob, alpha_elim, beta_elim)
+      
+      if(extra_safe){
+        is_overdose = overdose_prob > cutoff_elimin - offset
+      }else{
+        is_overdose = overdose_prob > cutoff_elimin
+      }
+      
+      if (is_overdose) {
+        # permanently eliminate this dose and all higher doses
+        eliminate[d_j:n_dose] = TRUE
+        break
+      }
+    }
+    
+    # record the final dose elimination status
+    eliminated[trial, ] = eliminate
+    
     ## Maximum Tolerated Dose (MTD) Selection
     admissible_set = (n > 0) & (!eliminate) # adimissble set
     adm_idx = which(admissible_set)
-    if(is_earlystop){
+    if (is_earlystop || length(adm_idx) == 0) {
       dose_select[trial] = -1  # no dose should be selected as the MTD
     }else{
-      ## poster mean and variance of toxicity probabilities using beta(0.01, 0.01) as the prior
+      ## posterior parameters for final toxicity estimation
+      ## use a Beta(0.01, 0.01) prior and symmetric kernel borrowing
       if (shared) {
         post = post_par_all(
-          n_dlt = y[adm_idx], 
-          n_treated = n[adm_idx], 
-          dose_set = dose_set_std[adm_idx], 
+          n_dlt = y, 
+          n_treated = n, 
+          dose_set = dose_set_std, 
           pri_alpha = 0.01, 
           pri_beta = 0.01, 
           k_left = 0.2,
           k_right = 0.2,
           ref_gap = ref_gap
         )
-        post_alpha = post$post_alpha
-        post_beta  = post$post_beta
+        
+        # restrict MTD candidates to admissible doses
+        post_alpha = post$post_alpha[adm_idx]
+        post_beta  = post$post_beta[adm_idx]
       } else {
         # same with the original keyboard design
         post_alpha = 0.01 + y[adm_idx]
@@ -502,13 +657,13 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
     PCA = n_patient_each_dose[target_dose] / n_patient_mean * 100
   }
   
-  ## 2. safty
+  ## 2. safety
   # 2.1 percentage of patients treated above the MTD (above_MTD)
-  above_MTD = sum(n_patient_each_dose[tox_prob > (target_prob + margin_right)] / n_patient_mean * 100)
+  above_MTD = sum(n_patient_each_dose[tox_prob > target_prob] / n_patient_mean * 100)
   
   # 2.2 risk of overdosing (ROD)
-  ROD60 = mean(rowSums(N[, tox_prob > (target_prob + margin_right), drop = FALSE]) > 0.6 * rowSums(N)) * 100
-  ROD80 = mean(rowSums(N[, tox_prob > (target_prob + margin_right), drop = FALSE]) > 0.8 * rowSums(N)) * 100
+  ROD60 = mean(rowSums(N[, tox_prob > target_prob, drop = FALSE]) > 0.6 * rowSums(N)) * 100
+  ROD80 = mean(rowSums(N[, tox_prob > target_prob, drop = FALSE]) > 0.8 * rowSums(N)) * 100
   
   # 2.3 the number of DLT
   n_DLT = mean(rowSums(Y))
@@ -521,16 +676,38 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
     monotonic_percent = NA_real_
   }
   
-  # 4. duration time 
+  ## 4. early termination and dose elimination
+  # 4.1 early termination rate (ETR)
+  earlystop_percent = mean(rowSums(N) < n_patient) * 100
+  
+  # 4.2 MTD elimination rate (MER)
+  if (is_all_ovedose) {
+    MTD_elimination_percent = NA_real_
+  } else {
+    MTD_elimination_percent = mean(eliminated[, target_dose]) * 100
+  }
+  
+  # 4.3 average elimination rate of doses above the MTD (AER)
+  if (is_all_ovedose || target_dose == n_dose) {
+    above_MTD_elimination_percent = NA_real_
+  } else {
+    above_MTD_elimination_percent =
+      mean(eliminated[, (target_dose + 1):n_dose, drop = FALSE]) * 100
+  }
+  
+  ## 5. trial duration
   duration_mean = mean(duration)
   #------------------------ end performance metrics -----------------------#
   
   out = list(PCS = PCS, PCA = PCA,
              above_MTD = above_MTD, ROD60 = ROD60, ROD80 = ROD80,
-             dose_select = dose_select, select_percent = select_percent, 
+             dose_select = dose_select, select_percent = select_percent,
              n_patient_mean = n_patient_mean, n_DLT = n_DLT,
              duration_mean = duration_mean,
              monotonic_percent = monotonic_percent,
+             earlystop_percent = earlystop_percent,
+             MTD_elimination_percent = MTD_elimination_percent,
+             above_MTD_elimination_percent = above_MTD_elimination_percent,
              Y = Y, N = N)
   if (!light_return) {
     out$dose_Paths <- dose_Paths

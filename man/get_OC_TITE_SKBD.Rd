@@ -30,13 +30,15 @@ get_OC_TITE_SKBD(
   dist_enter = c("exp", "uniform"),
   light_return = TRUE,
   n_trial = 1000,
-  seed = 6
+  seed = 6,
+  pri_alpha = 1,
+  pri_beta = 1
 )
 }
 \arguments{
 \item{target_prob}{Scalar in \eqn{(0,1)}. Target toxicity rate \eqn{\phi}.}
 
-\item{tox_prob}{Numeric vector in \eqn{[0,1]}. True DLT probabilities at each dose level.}
+\item{tox_prob}{Numeric vector in \eqn{(0,1)}. True DLT probabilities at each dose level.}
 
 \item{n_cohort}{Positive integer. Number of cohorts per simulated trial.}
 
@@ -95,22 +97,37 @@ If \code{FALSE}, return \code{dose_Paths} and \code{DLT_Paths}.}
 \item{n_trial}{Positive integer. Number of simulated trials.}
 
 \item{seed}{Integer. RNG seed for reproducibility.}
+
+\item{pri_alpha, pri_beta}{Shape parameters of the Beta prior used for dose
+assignment and overdose control during the trial. Each can be a positive finite
+numeric scalar, repeated at every dose, or a numeric vector of positive finite
+values of length \code{n_dose} in dose order. Both default to 1, giving a uniform
+Beta(1, 1) prior at each dose.}
 }
 \value{
 A list containing operating characteristics and trial-level summaries:
 \describe{
 \item{\code{PCS}}{Percentage of correct selection (\%).}
 \item{\code{PCA}}{Percentage of correct allocation (\%).}
-\item{\code{above_MTD}}{Percentage of patients treated above the MTD region (\%).}
-\item{\code{ROD60}, \code{ROD80}}{Risk of overdosing (\%): proportion of trials where >60\% (or >80\%)
-of patients were treated above the target key.}
-\item{\code{dose_select}}{Selected MTD index for each trial; \code{-1} indicates no selection (early stop).}
+\item{\code{above_MTD}}{Percentage of patients treated at doses with true DLT
+probabilities above the target toxicity rate (\%).}
+\item{\code{ROD60}, \code{ROD80}}{Risk of overdosing (\%): proportion of trials
+where more than 60\% (or 80\%) of patients were treated at such doses.}
+\item{\code{dose_select}}{Selected MTD index for each trial; \code{-1} indicates
+that no dose is selected.}
 \item{\code{select_percent}}{Selection percentage by dose (including \code{-1} for no selection).}
 \item{\code{n_patient_mean}}{Average number of patients per trial.}
 \item{\code{n_DLT}}{Average number of DLTs per trial.}
 \item{\code{duration_mean}}{Average trial duration (in the same time unit as \code{tau}).}
 \item{\code{monotonic_percent}}{Percentage of trials where estimated toxicity means are monotone
 before isotonic adjustment.}
+\item{\code{earlystop_percent}}{Percentage of trials terminated before
+reaching the planned sample size.}
+\item{\code{MTD_elimination_percent}}{Percentage of trials in which the
+true MTD is eliminated by the end of the trial; \code{NA} if no true MTD exists.}
+\item{\code{above_MTD_elimination_percent}}{Average elimination percentage
+across doses above the true MTD by the end of the trial; \code{NA} if no true
+MTD exists or the true MTD is the highest dose.}
 \item{\code{Y}, \code{N}}{Matrices (\code{n_trial} by \code{n_dose}) of DLT counts and treated counts.}
 \item{\code{dose_Paths}, \code{DLT_Paths}}{(Only if \code{light_return = FALSE}) Patient-level
 dose assignment paths and DLT indicators for each trial.}
@@ -127,19 +144,24 @@ DLT time generated under \code{dist_DLT} over a maximum assessment window \code{
 
 At each interim decision time, pending patients contribute fractional information through
 weights \eqn{\omega_i \in [0,1]} proportional to follow-up time, i.e., \eqn{\omega_i=u_i/\tau}
-for the uniform hazard setting, with an optional piecewise extension controlled by
-\code{piecewise} and \code{prior_p}. The design borrows information across dose levels using
+under a uniform conditional time-to-DLT distribution, with an optional piecewise
+extension controlled by \code{piecewise} and \code{prior_p}. The design borrows information across dose levels using
 a kernel-weighted Beta pseudo-posterior when \code{shared = TRUE}; otherwise it reduces to
 a keyboard-style Beta-binomial update using only within-dose data.
 
 A safety suspension rule is enforced: dose escalation is not allowed until at least two
-patients at the current dose have completed the DLT assessment. Dose elimination is triggered
-when \eqn{Pr(\pi(d)>\phi \mid \mathcal D)} exceeds \code{cutoff_elimin} (or
-\code{cutoff_elimin - offset} when \code{extra_safe = TRUE}) and at least 3 patients at that
-dose have completed assessment.
+patients at the current dose have completed the DLT assessment. Dose elimination is based
+on a separate posterior constructed from the cross-sectional data, treating pending
+outcomes as non-DLTs for the purpose of elimination. A dose is eliminated when the
+posterior overdose probability exceeds \code{cutoff_elimin} (or
+\code{cutoff_elimin - offset} when \code{extra_safe = TRUE}) and at least three patients
+have been treated at that dose.
 
-The final MTD is selected from admissible doses (treated and not eliminated) as the dose whose
-(isotonic-adjusted, if needed) posterior mean toxicity is closest to \code{target_prob}.
+At the end of the trial, dose elimination is reassessed using complete DLT outcomes.
+Final toxicity estimates use a Beta(0.01, 0.01) prior with symmetric kernel borrowing
+from all observed doses when \code{shared = TRUE}, and within-dose updating otherwise.
+The final MTD is selected from admissible doses (treated and not eliminated) as the dose
+whose isotonic-adjusted posterior mean toxicity is closest to \code{target_prob}.
 }
 \examples{
 tox_prob <- c(0.05, 0.12, 0.20, 0.35, 0.50)
