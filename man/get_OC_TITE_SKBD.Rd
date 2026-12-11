@@ -53,8 +53,9 @@ kernel defaults to the minimum adjacent spacing in \code{dose_set}.}
 \item{shared}{Logical. If \code{TRUE}, use kernel borrowing (TITE-SKBD). If \code{FALSE}, use
 within-dose updates (keyboard-style).}
 
-\item{dose_set}{Numeric vector of dose values. Defaults to \code{1:length(tox_prob)}.
-Internally standardized to \eqn{[0,1]} for kernel construction.}
+\item{dose_set}{Strictly increasing numeric vector of at least two dose values.
+Defaults to \code{1:length(tox_prob)} and is internally standardized to
+\eqn{[0,1]} for kernel construction.}
 
 \item{n_earlystop}{Positive integer. Operational cap on the number of treated patients at a
 single dose; if reached, accrual at that dose stops.}
@@ -77,8 +78,9 @@ single dose; if reached, accrual at that dose stops.}
 \item{accrual}{Positive scalar. Patient accrual rate parameter (used as \code{rate} for exponential,
 or to set the range for uniform inter-arrival times).}
 
-\item{alpha}{Positive scalar. Shape parameter used in \code{gen_tite()} for generating DLT times
-(interpretation depends on \code{dist_DLT}).}
+\item{alpha}{Scalar in \eqn{(0,1)} specifying the proportion of DLTs
+occurring in the first half of the assessment window under the Weibull
+and log-logistic models.}
 
 \item{piecewise}{Logical. If \code{TRUE}, use a piecewise weighting function for pending outcomes
 over thirds of \code{tau}, with probabilities \code{prior_p}.}
@@ -118,7 +120,8 @@ that no dose is selected.}
 \item{\code{select_percent}}{Selection percentage by dose (including \code{-1} for no selection).}
 \item{\code{n_patient_mean}}{Average number of patients per trial.}
 \item{\code{n_DLT}}{Average number of DLTs per trial.}
-\item{\code{duration_mean}}{Average trial duration (in the same time unit as \code{tau}).}
+\item{\code{duration_mean}}{Average trial duration, measured from the first
+enrollment to the end of the last patient's DLT assessment window.}
 \item{\code{monotonic_percent}}{Percentage of trials where estimated toxicity means are monotone
 before isotonic adjustment.}
 \item{\code{earlystop_percent}}{Percentage of trials terminated before

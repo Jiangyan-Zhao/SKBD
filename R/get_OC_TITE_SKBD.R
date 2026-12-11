@@ -453,21 +453,45 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
           n_tilde[d_j] = y_tilde[d_j] + m_tilde[d_j]
         }
         
-        # update the posterior parameters for dose transition using effective data
+        # # update the posterior parameters for dose transition using effective data
+        # obs_idx = which(n_tilde > 0)
+        # 
+        # post_alpha = pri_alpha
+        # post_beta = pri_beta
+        # 
+        # for (d_j in obs_idx) {
+        #   weight = n_tilde[d_j] * ker_vals[d_j, obs_idx] /
+        #     sum(ker_vals[d_j, obs_idx] * n_tilde[obs_idx])
+        #   
+        #   post_alpha[d_j] = pri_alpha[d_j] +
+        #     sum(weight * y_tilde[obs_idx])
+        #   
+        #   post_beta[d_j] = pri_beta[d_j] +
+        #     sum(weight * m_tilde[obs_idx])
+        # }
+        
+        # update the posterior parameters for dose transition
         obs_idx = which(n_tilde > 0)
         
         post_alpha = pri_alpha
         post_beta = pri_beta
         
         for (d_j in obs_idx) {
+          
+          # only borrow ascertained outcomes from other doses
+          m_1 = m
+          m_1[d_j] = m_tilde[d_j]
+          n_1 = y_tilde + m_1
+          
+          # calibrate the weights to the local effective sample size
           weight = n_tilde[d_j] * ker_vals[d_j, obs_idx] /
-            sum(ker_vals[d_j, obs_idx] * n_tilde[obs_idx])
+            sum(ker_vals[d_j, obs_idx] * n_1[obs_idx])
           
           post_alpha[d_j] = pri_alpha[d_j] +
             sum(weight * y_tilde[obs_idx])
           
           post_beta[d_j] = pri_beta[d_j] +
-            sum(weight * m_tilde[obs_idx])
+            sum(weight * m_1[obs_idx])
         }
         
         # determine which dose level should be eliminated
