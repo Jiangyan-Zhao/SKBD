@@ -40,8 +40,9 @@
 #'   kernel defaults to the minimum adjacent spacing in `dose_set`.
 #' @param shared Logical. If \code{TRUE}, use kernel borrowing (TITE-SKBD). If \code{FALSE}, use
 #' within-dose updates (keyboard-style).
-#' @param dose_set Numeric vector of dose values. Defaults to \code{1:length(tox_prob)}.
-#' Internally standardized to \eqn{[0,1]} for kernel construction.
+#' @param dose_set Strictly increasing numeric vector of at least two dose values.
+#' Defaults to \code{1:length(tox_prob)} and is internally standardized to
+#' \eqn{[0,1]} for kernel construction.
 #' @param n_earlystop Positive integer. Operational cap on the number of treated patients at a
 #' single dose; if reached, accrual at that dose stops.
 #' @param start_dose Positive integer. Starting dose index in \code{1:length(tox_prob)}.
@@ -55,8 +56,9 @@
 #' @param tau Positive scalar. Length of the DLT assessment window (maximum follow-up time).
 #' @param accrual Positive scalar. Patient accrual rate parameter (used as \code{rate} for exponential,
 #' or to set the range for uniform inter-arrival times).
-#' @param alpha Positive scalar. Shape parameter used in \code{gen_tite()} for generating DLT times
-#' (interpretation depends on \code{dist_DLT}).
+#' @param alpha Scalar in \eqn{(0,1)} specifying the proportion of DLTs
+#' occurring in the first half of the assessment window under the Weibull
+#' and log-logistic models.
 #' @param piecewise Logical. If \code{TRUE}, use a piecewise weighting function for pending outcomes
 #' over thirds of \code{tau}, with probabilities \code{prior_p}.
 #' @param prior_p Numeric vector of length 3. Prior probabilities for the piecewise weighting
@@ -87,7 +89,8 @@
 #'   \item{\code{select_percent}}{Selection percentage by dose (including \code{-1} for no selection).}
 #'   \item{\code{n_patient_mean}}{Average number of patients per trial.}
 #'   \item{\code{n_DLT}}{Average number of DLTs per trial.}
-#'   \item{\code{duration_mean}}{Average trial duration (in the same time unit as \code{tau}).}
+#'   \item{\code{duration_mean}}{Average trial duration, measured from the first
+#'     enrollment to the end of the last patient's DLT assessment window.}
 #'   \item{\code{monotonic_percent}}{Percentage of trials where estimated toxicity means are monotone
 #'     before isotonic adjustment.}
 #'   \item{\code{earlystop_percent}}{Percentage of trials terminated before
@@ -214,12 +217,14 @@ get_OC_TITE_SKBD <- function(target_prob, tox_prob,
     )
   }
   
-  if (tau <= 0) {
-    stop("`tau` (maximum follow-up time) must be positive.")
+  if (!is.numeric(tau) || length(tau) != 1 ||
+      !is.finite(tau) || tau <= 0) {
+    stop("`tau` must be a positive finite scalar.")
   }
   
-  if (accrual <= 0) {
-    stop("`accrual` (patient accrual rate) must be positive.")
+  if (!is.numeric(accrual) || length(accrual) != 1 ||
+      !is.finite(accrual) || accrual <= 0) {
+    stop("`accrual` must be a positive finite scalar.")
   }
   
   if (!is.numeric(prior_p) || length(prior_p) != 3 ||

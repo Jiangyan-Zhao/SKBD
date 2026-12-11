@@ -28,6 +28,17 @@ get_Key <- function(
     margin_left = 0.05, 
     margin_right = 0.05
 ){
+  ## validate the target key
+  if (!is.numeric(margin_left) || length(margin_left) != 1 ||
+      !is.finite(margin_left) || margin_left < 0 ||
+      !is.numeric(margin_right) || length(margin_right) != 1 ||
+      !is.finite(margin_right) || margin_right < 0 ||
+      margin_left + margin_right <= 0 ||
+      margin_left > target_DLT ||
+      margin_right > 1 - target_DLT) {
+    stop("Invalid margins: the target key must have positive width and lie within [0, 1].")
+  }
+  
   target_left = target_DLT - margin_left          # the left margin of target key
   target_right = target_DLT + margin_right        # the right margin of target key
   margin_length = margin_left + margin_right      # the length of target key

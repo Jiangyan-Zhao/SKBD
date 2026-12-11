@@ -163,3 +163,18 @@ test_that("final safety assessment excludes overly toxic doses", {
   expect_equal(out$earlystop_percent, 0)
   expect_true(out$duration_mean >= 3)
 })
+
+test_that("TITE-SKBD supports single-patient cohorts", {
+  out <- get_OC_TITE_SKBD(
+    target_prob = 0.3,
+    tox_prob = c(0.05, 0.15, 0.3),
+    n_cohort = 6,
+    cohort_size = 1,
+    pri_alpha = 1,
+    pri_beta = 100,
+    n_trial = 5
+  )
+  
+  expect_true(all(rowSums(out$N) == 6))
+  expect_true(is.finite(out$duration_mean))
+})
